@@ -38,7 +38,7 @@
 扩展运行在 `*.bilibili.com/video/*` 与 `*.bilibili.com/list/watchlater*` 页面：
 
 - 读取视频元数据（标题、aid/cid）、字幕列表与音频流地址时，请求 `api.bilibili.com`，浏览器可能按站点规则携带 B 站 Cookie。
-- 存在字幕时下载字幕 JSON；无字幕且进入音频分析时，由后台 service worker 下载 `*.bilivideo.com` / `*.bilivideo.cn` 上的音频流。
+- 存在字幕时下载字幕 JSON；无字幕且进入音频分析时，由后台 service worker 从 B 站 `dash.audio[]` 给出的主地址与备用地址中选择音频流下载，域名限于 `bilivideo.com/cn` 及其它 B 站音频 CDN 白名单（如 `mountaintoys.cn`、`yirujs.com` 等，见 `shared-utils.js`）；后台会为这些 CDN 请求设置 B 站同站 `Referer` 并携带 `Range: bytes=0-`，下载失败时自动尝试下一个候选镜像。
 - 这些请求受 B 站自身隐私政策约束。扩展不会把 B 站 Cookie 发送给模型或阿里云。
 
 ## 3. 发送给你配置的模型服务

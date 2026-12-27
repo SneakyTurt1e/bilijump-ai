@@ -74,3 +74,68 @@ test('normalizeDashScopeEndpoint 拒绝非法端点和请求方式', () => {
   assert.throws(() => shared.normalizeDashScopeEndpoint('https://dashscope.aliyuncs.com/api/v1/uploads', 'GET'), /路径/);
   assert.throws(() => shared.normalizeDashScopeEndpoint(null, 'GET'), /无效/);
 });
+
+test('isBilibiliAudioHost 只接受 B 站音频 CDN 及其子域', () => {
+  assert.equal(shared.isBilibiliAudioHost('mcdn.bilivideo.cn'), true);
+  assert.equal(shared.isBilibiliAudioHost('UPOS-SZ.BILIVIDEO.COM.'), true);
+  assert.equal(shared.isBilibiliAudioHost('edge.mountaintoys.cn'), true);
+  assert.equal(shared.isBilibiliAudioHost('zz13.yirujs.com'), true);
+  assert.equal(shared.isBilibiliAudioHost('bilivideo.com.evil.example'), false);
+  assert.equal(shared.isBilibiliAudioHost('evilbilivideo.com'), false);
+  assert.equal(shared.isBilibiliAudioHost('example.com'), false);
+  assert.equal(shared.isBilibiliAudioHost(''), false);
+  assert.equal(shared.isBilibiliAudioHost(null), false);
+});
+
+test('normalizeBilibiliAudioUrls 过滤非白名单地址、去重并限制数量', () => {
+  const urls = shared.normalizeBilibiliAudioUrls([
+    'https://upos-sz.bilivideo.com/a.m4s',
+    'https://upos-sz.bilivideo.com/a.m4s',
+    'http://zz13.yirujs.com/x.m4s?token=1',
+    'https://evil.example/a.m4s',
+    'https://mcdn.bilivideo.cn.evil.example/a.m4s',
+    'javascript:alert(1)',
+    'ftp://mcdn.bilivideo.cn/a.m4s',
+    'https://user:pass@mcdn.bilivideo.cn/a.m4s',
+    'not a url',
+    null,
+    123
+  ]);
+  assert.deepEqual(urls, [
+    'https://upos-sz.bilivideo.com/a.m4s',
+    'http://zz13.yirujs.com/x.m4s?token=1'
+  ]);
+  assert.deepEqual(shared.normalizeBilibiliAudioUrls('https://mcdn.bilivideo.cn/a.m4s'), [
+    'https://mcdn.bilivideo.cn/a.m4s'
+  ]);
+
+  const many = Array.from({ length: 40 }, (_, index) => `https://mcdn.bilivideo.cn/a${index}.m4s`);
+  assert.equal(shared.normalizeBilibiliAudioUrls(many).length, shared.MAX_AUDIO_CANDIDATES);
+});
+
+test('collectBilibiliAudioUrls 汇总所有音轨的主地址与备用地址', () => {
+  const collected = shared.collectBilibiliAudioUrls([
+    {
+      base_url: 'https://upos-sz.bilivideo.com/base.m4s',
+      backup_url: [
+        'https://upos-sz.bilivideo.com/backup.m4s',
+        'https://edge.mountaintoys.cn:4483/b.m4s',
+        'https://evil.example/x.m4s'
+      ]
+    },
+    {
+      baseUrl: 'https://upos-sz.bilivideo.com/base.m4s',
+      backupUrl: 'https://zz13.yirujs.com/c.m4s'
+    },
+    { base_url: 123, backup_url: 'https://bad host' },
+    null,
+    {}
+  ]);
+  assert.deepEqual(collected, [
+    'https://upos-sz.bilivideo.com/base.m4s',
+    'https://upos-sz.bilivideo.com/backup.m4s',
+    'https://edge.mountaintoys.cn:4483/b.m4s',
+    'https://zz13.yirujs.com/c.m4s'
+  ]);
+  assert.deepEqual(shared.collectBilibiliAudioUrls(null), []);
+});

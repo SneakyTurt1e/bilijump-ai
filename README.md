@@ -21,6 +21,11 @@
 
 ## 更新记录
 
+### v2.3.34
+
+- 修复无字幕音频转写偶发的 `Bilibili audio download failed: 403`：音频下载请求携带 `Range: bytes=0-`，遍历 `dash.audio[]` 各音轨的 `base_url` 与 `backup_url`，并从主地址到备用镜像逐个回退；临时 OSS 上传的等待上限调整为 6 分钟。
+- 将 B 站同站 `Referer` 规则与 manifest 主机权限扩展到音频地址可能重定向到的备用 CDN（`bilivideo.com/cn`、`mountaintoys.cn`、`yirujs.com` 等），下载地址仍须通过 CDN 域名白名单校验。
+
 ### v2.3.33
 
 - 恢复设置与 API Key 的浏览器同步：保存到 `chrome.storage.sync` 的 `config`，浏览器开启同步时跨设备生效；接口历史、缓存、转写、提示词与黑名单仍保存在本机 `chrome.storage.local`。
@@ -72,7 +77,7 @@
 ## 技术细节
 
 - **广告识别**：把视频标题与带时间轴的字幕/转写文本发送给你配置的 LLM，要求返回 `ads[]`（起止时间、产品名、广告内容）与 `msg`。所有返回值都会经过本地校验后才缓存、展示或用于跳过。
-- **音频转写**：后台 service worker 下载 Bilibili 音频（仅 `*.bilivideo.com` / `*.bilivideo.cn`），申请阿里云百炼临时 OSS 上传策略并上传音频，再提交异步转写任务、轮询结果、下载转写文本。使用模型固定为 `paraformer-v2`。
+- **音频转写**：后台 service worker 收集 `dash.audio[]` 所有音轨的主地址与备用地址（仅允许 B 站音频 CDN 白名单），带 `Range: bytes=0-` 与 B 站 `Referer` 逐个镜像下载（遇 403/5xx、HTML/JSON 响应、空内容或超时会回退）；申请阿里云百炼临时 OSS 上传策略并上传音频，再提交异步转写任务、轮询结果、下载转写文本。使用模型固定为 `paraformer-v2`。
 - **数据存储**：`chrome.storage.sync` 的 `config` 保存设置与 API Key（`settingsStorageVersion: 2`；浏览器同步开启时跨设备同步）；`chrome.storage.local` 保存 `apiHistory`（仅地址/模型，不含 Key）、`adCache`、`subtitle`、`prompt` 与 `banModels` 等本机数据。升级时会把 v2.3.32 留在 local 的配置迁回 sync.config。
 - **页面提示**：提示弹窗、进度条与纠错入口均由内容脚本注入；状态文案与 AI 文本通过 `textContent` / `.value` 写入。
 - **超时与取消**：视频切换、请求超时、任务轮询上限与用户关闭确认弹窗都会中止对应异步流程。
@@ -93,9 +98,9 @@
 | 权限 | 用途 |
 |---|---|
 | `storage` | 在 `chrome.storage.sync` 保存并同步设置/API Key；在 `chrome.storage.local` 保存接口历史、缓存、纠错、提示词与黑名单 |
-| `declarativeNetRequestWithHostAccess` | 仅在下载 Bilibili 音频时，为 bilivideo 请求设置同站 `Referer` |
+| `declarativeNetRequestWithHostAccess` | 仅在下载 Bilibili 音频时，为音频 CDN 白名单域名请求设置同站 `Referer` |
 | `https://*.aliyuncs.com/*` | 调用阿里云百炼 DashScope、上传临时 OSS 与获取转写结果 |
-| `*://*.bilivideo.com/*`、`*://*.bilivideo.cn/*` | 后台下载 Bilibili 音频流（仅音频分支） |
+| `*://*.bilivideo.com/*`、`*://*.bilivideo.cn/*`、`*://*.mountaintoys.cn/*`、`*://*.yirujs.com/*` 等 | 后台下载 Bilibili 音频流及其备用/重定向 CDN（仅音频分支；白名单见 `shared-utils.js`） |
 | `*://api.bilibili.com/*` | 读取视频元数据、字幕列表与音频流地址 |
 | 可选：`https://*/*`、`http://localhost/*`、`http://127.0.0.1/*` | 仅在保存自定义 LLM API 地址时请求对应 origin，用于发送标题/字幕给所选模型 |
 
@@ -113,16 +118,17 @@ npm run verify     # lint + typecheck + test + build
 ```
 
 - `BilibiliAiSkip/ad-utils.js`：广告 payload 解析、校验与规范化（浏览器和 Node 测试共用）。
-- `BilibiliAiSkip/shared-utils.js`：API URL 规范化、主机权限 origin、历史清洗、DashScope 端点白名单。
+- `BilibiliAiSkip/shared-utils.js`：API URL 规范化、主机权限 origin、历史清洗、DashScope 端点白名单、B 站音频 CDN 白名单与多音轨地址收集。
 - `BilibiliAiSkip/content.js`：运行生命周期、字幕/音频获取、UI 注入、纠错。
 - `BilibiliAiSkip/background.js`：设置迁移、LLM 与 DashScope/OSS 请求、Bilibili 音频下载。
 - `BilibiliAiSkip/popup.*`：设置界面。
-- `tests/`：`node:test` 单元、静态断言与后台设置迁移测试（mock `chrome.storage`）；`scripts/build.js`：复制扩展文件到 `dist/`。
+- `tests/`：`node:test` 单元、静态断言、后台设置迁移与音频下载回退测试（mock `chrome.storage` / `fetch`）；`scripts/build.js`：复制扩展文件到 `dist/`。
 
 ## 常见问题
 
 - **为什么需要 API 密钥？** 广告识别调用你配置的模型；无字幕时的音频转写调用阿里云百炼。扩展不提供共享或免费 Token。
 - **音频分析为什么需要等待？** 需要下载音频、上传临时 OSS 并等待异步转写，通常在 1 分钟左右，取决于视频长度和服务器响应。
+- **音频下载提示 403 怎么办？** v2.3.34 已改为带 `Range` 的请求并遍历主/备 CDN 镜像；若仍失败，请查看后台 service worker 控制台中的镜像与状态码汇总，确认网络能够访问 B 站音频 CDN。
 - **为什么不显示剩余额度了？** 旧版按本地常量估算的额度不是真实余额，且会误拦付费额度；现在请在阿里云百炼控制台查看用量与余额。
 - **识别失败怎么办？** 检查 API Key、端点、模型名与主机授权；确认视频有字幕，或已开启并确认音频分析；查看后台 service worker 控制台日志。
 - **数据会同步到其他设备吗？** 设置与 API Key 会通过 `chrome.storage.sync` 随浏览器账号同步（需开启浏览器同步）；识别/转写缓存、接口历史、转写文本与纠错只保存在本机，不会同步。

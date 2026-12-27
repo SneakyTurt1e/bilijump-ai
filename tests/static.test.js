@@ -30,6 +30,13 @@ test('manifest 权限保持最小集合，内容脚本先加载校验库', () =>
     'https://*.aliyuncs.com/*',
     '*://*.bilivideo.com/*',
     '*://*.bilivideo.cn/*',
+    '*://*.mountaintoys.cn/*',
+    '*://*.yirujs.com/*',
+    '*://*.akamaized.net/*',
+    '*://*.szbdyd.com/*',
+    '*://*.acgvideo.com/*',
+    '*://*.hdslb.com/*',
+    '*://*.biliapi.net/*',
     '*://api.bilibili.com/*'
   ]);
   assert.deepEqual(manifest.optional_host_permissions, [
@@ -37,7 +44,7 @@ test('manifest 权限保持最小集合，内容脚本先加载校验库', () =>
     'http://localhost/*',
     'http://127.0.0.1/*'
   ]);
-  assert.deepEqual(manifest.content_scripts[0].js, ['ad-utils.js', 'content.js']);
+  assert.deepEqual(manifest.content_scripts[0].js, ['ad-utils.js', 'shared-utils.js', 'content.js']);
   assert.deepEqual(manifest.content_scripts[0].matches, [
     '*://*.bilibili.com/video/*',
     '*://*.bilibili.com/list/watchlater*'
@@ -101,4 +108,15 @@ test('关键超时与取消设施存在', () => {
   assert.match(contentJs, /function beginGeneration\(\)/);
   assert.match(contentJs, /function stopAdSkipping\(\)/);
   assert.match(contentJs, /chrome\.runtime\.lastError/);
+});
+
+test('音频下载带 Range、遍历多镜像，并为全部 CDN 域名设置 Referer', () => {
+  assert.match(backgroundJs, /'Range':\s*'bytes=0-'/);
+  assert.match(backgroundJs, /requestDomains:\s*\[\.\.\.shared\.BILIBILI_AUDIO_CDN_DOMAINS\]/);
+  assert.match(backgroundJs, /resourceTypes:\s*\['xmlhttprequest',\s*'other'\]/);
+  assert.match(backgroundJs, /downloadBilibiliAudio\(/);
+  assert.match(backgroundJs, /response\.status !== 200 && response\.status !== 206/);
+  assert.match(contentJs, /shared\.collectBilibiliAudioUrls\(playData\?\.data\?\.dash\?\.audio\)/);
+  assert.match(contentJs, /audioUrls:\s*audioURLs/);
+  assert.match(contentJs, /const shared = globalThis\.BilibiliAiSkipShared/);
 });

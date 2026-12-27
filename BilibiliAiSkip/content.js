@@ -5,6 +5,10 @@ const adUtils = globalThis.BilibiliAiSkipUtils;
 if (!adUtils) {
     throw new Error('Bilibili AI Skip: ad-utils.js 未加载');
 }
+const shared = globalThis.BilibiliAiSkipShared;
+if (!shared) {
+    throw new Error('Bilibili AI Skip: shared-utils.js 未加载');
+}
 
 const configKeys = ['autoJump', 'enabled', 'tagFilter', 'apiKey', 'apiURL', 'apiModel', 'audioEnabled', 'autoAudio', 'aliApiKey'];
 const DEFAULT_SETTINGS = {
@@ -702,12 +706,12 @@ async function adRecognition(bvid, pvid, gen, signal, duration) {
                 if (!playResponse.ok) throw new Error(`获取音频地址失败: HTTP ${playResponse.status}`);
                 const playData = await playResponse.json();
                 if (playData.code !== 0) throw new Error(playData.message || '获取音频地址失败');
-                const audioUrl = playData?.data?.dash?.audio?.[0]?.base_url;
-                if (!audioUrl) return { ads: [], msg: '获取不到音频文件.' };
+                const audioUrls = shared.collectBilibiliAudioUrls(playData?.data?.dash?.audio);
+                if (!audioUrls.length) return { ads: [], msg: '获取不到音频文件.' };
 
                 popups.others.push(showPopup('提交音频文件.'));
-                styleLog('audioUrl: ' + audioUrl);
-                const ossAudioUrl = await uploadAudioToDashScope(audioUrl, aliModel);
+                styleLog(`audioCandidates: ${audioUrls.length}, primaryHost: ${new URL(audioUrls[0]).hostname}`);
+                const ossAudioUrl = await uploadAudioToDashScope(audioUrls, aliModel);
                 if (!isCurrent(gen)) return null;
                 const taskId = await submitTranscriptionTask(ossAudioUrl, aliModel);
                 if (!isCurrent(gen)) return null;
@@ -1533,13 +1537,13 @@ async function submitTranscriptionTask(audioURL, model) {
     return taskId;
 }
 
-async function uploadAudioToDashScope(audioURL, model) {
+async function uploadAudioToDashScope(audioURLs, model) {
     const data = await sendRuntimeMessage({
         action: 'uploadDashScopeTemp',
-        audioUrl: audioURL,
+        audioUrls: audioURLs,
         apiKey: settings.aliApiKey,
         model
-    }, 180000);
+    }, 360000);
     if (typeof data !== 'string' || !data.startsWith('oss://')) throw new Error('DashScope 临时上传返回无效地址');
     return data;
 }

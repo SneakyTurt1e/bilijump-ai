@@ -1,13 +1,20 @@
 {
   "manifest_version": 3,
   "name": "Bilibili AI Skip",
-  "version": "2.3.33",
+  "version": "2.3.34",
   "minimum_chrome_version": "102",
   "description": "一个使用 AI 自动跳过 Bilibili 视频植入广告的 Chrome 扩展程序。",
   "host_permissions": [
     "https://*.aliyuncs.com/*",
     "*://*.bilivideo.com/*",
     "*://*.bilivideo.cn/*",
+    "*://*.mountaintoys.cn/*",
+    "*://*.yirujs.com/*",
+    "*://*.akamaized.net/*",
+    "*://*.szbdyd.com/*",
+    "*://*.acgvideo.com/*",
+    "*://*.hdslb.com/*",
+    "*://*.biliapi.net/*",
     "*://api.bilibili.com/*"
   ],
   "optional_host_permissions": [
@@ -25,7 +32,7 @@
         "*://*.bilibili.com/video/*",
         "*://*.bilibili.com/list/watchlater*"
       ],
-      "js": ["ad-utils.js", "content.js"],
+      "js": ["ad-utils.js", "shared-utils.js", "content.js"],
       "run_at": "document_end"
     }
   ],

@@ -28,6 +28,8 @@ declare global {
 
   interface BilibiliAiSkipSharedApi {
     MAX_HISTORY_ENTRIES: number;
+    MAX_AUDIO_CANDIDATES: number;
+    BILIBILI_AUDIO_CDN_DOMAINS: readonly string[];
     parseHttpUrl(value: unknown): URL | null;
     getApiOrigin(value: unknown): string | null;
     getApiHost(value: unknown): string;
@@ -37,6 +39,9 @@ declare global {
       method: string;
       isSubmit: boolean;
     };
+    isBilibiliAudioHost(hostname: unknown): boolean;
+    normalizeBilibiliAudioUrls(values: unknown): string[];
+    collectBilibiliAudioUrls(tracks: unknown): string[];
   }
 
   // Loaded as browser globals by content scripts and the popup.

@@ -4,6 +4,8 @@ const shared = globalThis.BilibiliAiSkipShared;
 const REQUEST_TIMEOUT_MS = 30000;
 const OPENAI_TIMEOUT_MS = 120000;
 const AUDIO_TIMEOUT_MS = 120000;
+const AUDIO_DOWNLOAD_BUDGET_MS = 150000;
+const BILIBILI_AUDIO_REFERER = 'https://www.bilibili.com/';
 const MAX_JSON_RESPONSE_BYTES = 5 * 1024 * 1024;
 const MAX_AUDIO_BYTES = 200 * 1024 * 1024;
 const SETTING_KEYS = ['autoJump', 'enabled', 'tagFilter', 'apiKey', 'apiURL', 'apiModel', 'audioEnabled', 'autoAudio', 'aliApiKey'];
@@ -52,7 +54,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     case 'reloadApiSourceTab':
       return respond(reloadApiSourceTab(message.origin));
     case 'uploadDashScopeTemp':
-      return respond(uploadDashScopeTemp(message.audioUrl, message.apiKey, message.model || 'paraformer-v2'));
+      return respond(uploadDashScopeTemp(
+        message.audioUrls ?? message.audioUrl,
+        message.apiKey,
+        message.model || 'paraformer-v2'
+      ));
     default:
       return;
   }
@@ -233,30 +239,84 @@ function normalizeAliModel(model) {
   return value;
 }
 
-async function uploadDashScopeTemp(audioUrl, apiKey, model) {
+function cancelResponseBody(response) {
+  try {
+    const result = response.body?.cancel?.();
+    if (result && typeof result.catch === 'function') result.catch(() => {});
+  } catch {}
+}
+
+function createAudioTooLargeError() {
+  const error = new Error('Audio file exceeds the 200 MB safety limit');
+  /** @type {any} */ (error).nonRetryable = true;
+  return error;
+}
+
+async function downloadBilibiliAudio(audioUrls) {
+  const candidates = shared.normalizeBilibiliAudioUrls(audioUrls);
+  if (!candidates.length) throw new Error('Unsupported Bilibili audio URL or host');
+
+  const deadline = Date.now() + AUDIO_DOWNLOAD_BUDGET_MS;
+  const failures = [];
+  for (const audioUrl of candidates) {
+    const remainingMs = deadline - Date.now();
+    if (remainingMs <= 0) {
+      failures.push('download budget exhausted');
+      break;
+    }
+    const hostname = new URL(audioUrl).hostname;
+    try {
+      const response = await fetchWithTimeout(audioUrl, {
+        method: 'GET',
+        headers: {
+          'Range': 'bytes=0-',
+          'Accept': '*/*'
+        },
+        cache: 'no-store'
+      }, Math.min(AUDIO_TIMEOUT_MS, remainingMs));
+      if (response.status !== 200 && response.status !== 206) {
+        cancelResponseBody(response);
+        failures.push(`${hostname}: HTTP ${response.status}`);
+        continue;
+      }
+      const contentType = (response.headers.get('content-type') || '').toLowerCase();
+      if (contentType.includes('text/html') || contentType.includes('application/json')) {
+        cancelResponseBody(response);
+        failures.push(`${hostname}: unexpected content-type ${contentType}`);
+        continue;
+      }
+      const contentLength = Number(response.headers.get('content-length'));
+      if (Number.isFinite(contentLength) && contentLength > MAX_AUDIO_BYTES) {
+        cancelResponseBody(response);
+        throw createAudioTooLargeError();
+      }
+      const blob = await response.blob();
+      if (blob.size === 0) {
+        failures.push(`${hostname}: empty audio response`);
+        continue;
+      }
+      if (blob.size > MAX_AUDIO_BYTES) throw createAudioTooLargeError();
+      return blob;
+    } catch (error) {
+      const err = /** @type {any} */ (error);
+      if (err?.nonRetryable) throw error;
+      failures.push(`${hostname}: ${err?.message || String(error)}`);
+    }
+  }
+
+  const summary = [...new Set(failures)].slice(0, 8).join('; ');
+  throw new Error(`Bilibili audio download failed after ${candidates.length} mirror(s): ${summary || 'no usable audio URL'}`);
+}
+
+async function uploadDashScopeTemp(audioUrls, apiKey, model) {
   const normalizedModel = normalizeAliModel(model);
   const normalizedKey = typeof apiKey === 'string' ? apiKey.trim() : '';
   if (!normalizedKey) throw new Error('Missing DashScope API key');
-  let sourceUrl;
-  try {
-    sourceUrl = new URL(audioUrl);
-  } catch {
-    throw new Error('Unsupported Bilibili audio URL');
-  }
-  if (!/^https?:$/.test(sourceUrl.protocol) || sourceUrl.username || sourceUrl.password ||
-      !/(^|\.)bilivideo\.(com|cn)$/i.test(sourceUrl.hostname)) {
-    throw new Error('Unsupported Bilibili audio host');
-  }
+  const candidates = shared.normalizeBilibiliAudioUrls(audioUrls);
+  if (!candidates.length) throw new Error('Unsupported Bilibili audio URL or host');
 
   await ensureBilibiliAudioHeaders();
-  const audioResponse = await fetchWithTimeout(sourceUrl.href, { method: 'GET', cache: 'no-store' }, AUDIO_TIMEOUT_MS);
-  if (!audioResponse.ok) {
-    throw new Error(`Bilibili audio download failed: ${audioResponse.status}`);
-  }
-  const audioBlob = await audioResponse.blob();
-  if (audioBlob.size > MAX_AUDIO_BYTES) {
-    throw new Error('Audio file exceeds the 200 MB safety limit');
-  }
+  const audioBlob = await downloadBilibiliAudio(candidates);
 
   const policyUrl = `https://dashscope.aliyuncs.com/api/v1/uploads?action=getPolicy&model=${encodeURIComponent(normalizedModel)}`;
   const policyResult = await fetchJsonWithTimeout(policyUrl, {
@@ -315,12 +375,12 @@ async function ensureBilibiliAudioHeaders() {
         requestHeaders: [{
           header: 'Referer',
           operation: 'set',
-          value: 'https://www.bilibili.com/'
+          value: BILIBILI_AUDIO_REFERER
         }]
       },
       condition: {
-        regexFilter: '^https?://[^/]+\\.bilivideo\\.(com|cn)/',
-        resourceTypes: ['xmlhttprequest']
+        requestDomains: [...shared.BILIBILI_AUDIO_CDN_DOMAINS],
+        resourceTypes: ['xmlhttprequest', 'other']
       }
     }]
   });
