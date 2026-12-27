@@ -13,7 +13,11 @@
 - 识别结果、转写缓存、人工纠错与接口历史只保存在本机 `chrome.storage.local`，不跨设备同步、不上传共享库。
 - 设置与 API Key 按要求保存在 `chrome.storage.sync` 的 `config` 中，通过浏览器自身的账号同步机制跨设备同步（需浏览器开启同步）；API Key 输入框为密码类型，接口历史只保存地址/模型，不保存或展示 Key。
 - 不再读取任何远程默认配置或“免费额度”开关；音频转写固定使用 `paraformer-v2`，你是否可用、剩余多少额度以阿里云百炼控制台为准。
-- 已清理不可达或不再适用的原官方项目链接（官网、应用商店、原作者仓库/邮箱等）与 `CNAME`。
+- 已清理不再适用的原项目官网、应用商店与联系邮箱链接及 `CNAME`；来源与署名见下节。
+
+## 来源与署名
+
+本仓库 fork 自 [nonomal/bilijump-ai](https://github.com/nonomal/bilijump-ai)，上游源头为原作者 [qingmeng1/bilijump-ai](https://github.com/qingmeng1/bilijump-ai)。原作者署名与 MIT 许可保留；本分支在原作者代码基础上做了 Chrome-only 清理与安全加固，详见下方更新记录。
 
 ## 更新记录
 
