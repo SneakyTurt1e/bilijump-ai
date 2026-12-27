@@ -10,14 +10,11 @@
     <meta name="robots" content="index, follow">
     <meta property="og:title" content="Bilibili AI Skip - 智能跳过Bilibili视频广告">
     <meta property="og:description" content="使用AI技术自动跳过Bilibili广告，支持字幕和音频分析。立即下载Chrome扩展，提升观看体验！">
-    <meta property="og:url" content="https://oooo.uno">
-    <meta property="og:image" content="https://oooo.uno/BilibiliAiSkip/icons/icon48_red_3.png">
     <meta property="og:type" content="website">
-    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:card" content="summary">
     <meta name="twitter:title" content="Bilibili AI Skip - 智能跳过广告">
-    <meta name="twitter:description" content="AI驱动的Chrome扩展，跳过Bilibili视频广告，快来试试！">
-    <meta name="twitter:image" content="https://oooo.uno/BilibiliAiSkip/icons/icon48_red_3.png">
-    <link rel="icon" href="https://oooo.uno/BilibiliAiSkip/icons/icon48_red_3.png">
+    <meta name="twitter:description" content="AI驱动的Chrome扩展，跳过Bilibili视频广告。">
+    <link rel="icon" href="BilibiliAiSkip/icons/icon48_red_3.png">
     <script type="application/ld+json">
     {
       "@context": "https://schema.org",
@@ -26,11 +23,9 @@
       "operatingSystem": "Windows, MacOS, Linux",
       "applicationCategory": "Browser Extension",
       "description": "使用AI技术自动跳过Bilibili视频广告的Chrome扩展",
-      "url": "https://oooo.uno",
       "author": {
         "@type": "Person",
-        "name": "qingmeng",
-        "url": "https://github.com/qingmeng1"
+        "name": "qingmeng"
       },
       "offers": {
         "@type": "Offer",
@@ -68,11 +63,6 @@
             right: 15px;
         }
 
-        body.light-theme .firefox {
-            background: linear-gradient(135deg, #F7D15D, #E74553);
-            left: 15px;
-        }
-        
         body.light-theme section h2 {
             color: #4682b4;
         }
@@ -103,11 +93,6 @@
         body.pink-blue-theme .btn {
             background: linear-gradient(135deg, #f9c1d6, #a3bffa);
             right: 15px;
-        }
-
-        body.pink-blue-theme .firefox {
-            background: linear-gradient(135deg, #F7D15D, #E74553);
-            left: 15px;
         }
 
         body.pink-blue-theme section h2 {
@@ -376,8 +361,6 @@
     <header>
         <h1>Bilibili AI Skip</h1>
         <p>使用 AI 技术智能跳过 Bilibili 视频广告，提升你的观看体验</p>
-        <a href="#" class="btn" id="chrome-store-btn">前往 Chrome 应用商店</a>
-        <a href="#" class="btn firefox" id="firefox-store-btn">前往 Firefox 应用商店</a>
     </header>
 
     <div class="container">
@@ -393,8 +376,8 @@
                     <p>支持字幕优先分析，无字幕时可启用音频分析，全面覆盖各种视频场景。</p>
                 </div>
                 <div class="feature-card">
-                    <h3>云端数据共享</h3>
-                    <p>通过 Cloudflare API 查询已缓存的广告数据，提升效率，减少资源浪费。</p>
+                    <h3>本地缓存与纠错</h3>
+                    <p>识别结果、音频转写缓存和人工纠错仅保存在本机浏览器中，不进行云端共享。</p>
                 </div>
                 <div class="feature-card">
                     <h3>自定义设置</h3>
@@ -419,7 +402,7 @@
                     - 确保 <code>API Key</code> 和 <code>API URL</code> 配置正确。<br>
                     - 确认视频是否有字幕或音频可用。<br>
                     - 尝试刷新页面或重新加载扩展。<br>
-                    如果问题仍未解决，请通过 GitHub 提交问题反馈。
+                    如果问题仍未解决，请确认网络连接和 API 配额正常后重试。
                 </p>
             </div>
             <div class="faq-item">
@@ -427,19 +410,10 @@
                 <p>在扩展的设置页面中，勾选“自动跳过广告”选项即可启用。启用后，扩展会在识别到广告时自动跳到广告结束时间点，无需手动操作。</p>
             </div>
         </section>
-
-        <section id="contact" style="margin-bottom: 0px;">
-            <h2>联系我们</h2>
-            <p style="text-align: center;">
-                有任何问题或建议？欢迎通过以下方式联系我们：<br>
-                <a href="https://github.com/qingmeng1/bilijump-ai" target="_blank">GitHub</a> | 
-                <a href="mailto:support@oooo.uno">发送邮件</a>
-            </p>
-        </section>
     </div>
 
     <footer>
-        <p>© 2025 Bilibili AI Skip. 由 <a href="https://github.com/qingmeng1">qingmeng1</a> 开发。保留所有权利。</p>
+        <p>© 2025 Bilibili AI Skip. 原作者：qingmeng1。</p>
     </footer>
 
     <script>
@@ -476,18 +450,6 @@
         }
 
         scheduleThemeSwitch();
-
-        document.getElementById('chrome-store-btn').addEventListener('click', (e) => {
-            e.preventDefault();
-            const chromeStoreUrl = 'https://chromewebstore.google.com/detail/bilibili-ai-skip/lkhedimikicklpjmldabifgkhchnjjan';
-            window.open(chromeStoreUrl, '_blank');
-        });
-        
-        document.getElementById('firefox-store-btn').addEventListener('click', (e) => {
-            e.preventDefault();
-            const chromeStoreUrl = 'https://addons.mozilla.org/zh-CN/firefox/addon/bilibili-ai-skip';
-            window.open(chromeStoreUrl, '_blank');
-        });
     </script>
 </body>
 </html>

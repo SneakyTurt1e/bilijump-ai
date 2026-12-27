@@ -97,7 +97,8 @@
             margin-bottom: 0;
         }
 
-        input[type="text"] {
+        input[type="text"],
+        input[type="password"] {
             width: 100%;
             padding: 10px 12px;
             border: 1px solid #e9ecef;
@@ -110,7 +111,8 @@
             transition: border-color 0.2s ease, box-shadow 0.2s ease;
         }
 
-        input[type="text"]:focus {
+        input[type="text"]:focus,
+        input[type="password"]:focus {
             outline: none;
             border-color: #3498db;
             box-shadow: 0 0 4px rgba(52, 152, 219, 0.3);
@@ -143,35 +145,6 @@
             text-overflow: ellipsis;
         }
 
-        #aliUsage {
-            white-space: normal;
-            overflow: visible;
-        }
-
-        #aliUsage a {
-            margin-left: 0;
-        }
-
-        .ali-usage-remaining {
-            border: 0;
-            padding: 0 2px;
-            background: none;
-            color: #3498db;
-            cursor: pointer;
-            font: inherit;
-            font-weight: 600;
-        }
-
-        .ali-usage-remaining:hover:not(:disabled) {
-            color: #2980b9;
-            text-decoration: underline;
-        }
-
-        .ali-usage-remaining:disabled {
-            color: #7f8c8d;
-            cursor: not-allowed;
-        }
-
         a {
             color: #3498db;
             text-decoration: none;
@@ -198,6 +171,10 @@
             opacity: 1;
         }
 
+        #status.error {
+            color: #c0392b;
+        }
+
         @media (max-width: 320px) {
             body {
                 padding: 15px;
@@ -209,7 +186,8 @@
             label {
                 font-size: 13px;
             }
-            input[type="text"] {
+            input[type="text"],
+            input[type="password"] {
                 padding: 8px 10px;
             }
             .switch {
@@ -374,7 +352,6 @@
         <div style="position: relative;">
             <input type="text" id="apiURL" placeholder="输入 API URL 或点击选择">
             <div id="apiURLDropdown" class="apiURLDropdown">
-                <div class="dropdown-option" id="free" style="color: #4fcf54;">free</div>
                 <div class="dropdown-option" data-value="https://api.x.ai/v1/chat/completions">grok <a href="https://console.x.ai" target="_blank">register</a></div>
                 <div class="dropdown-option" data-value="https://generativelanguage.googleapis.com/v1beta/openai/chat/completions">gemini <a href="https://ai.google.dev/gemini-api/docs/api-key" target="_blank">register</a></div>
                 <div class="dropdown-option" data-value="https://api.openai.com/v1/chat/completions">openai <a href="https://openai.com" target="_blank">register</a></div>
@@ -391,7 +368,7 @@
     <div class="setting">
         <label for="apiKey">AI API Key</label>
         <div style="position: relative;">
-            <input type="text" id="apiKey" placeholder="输入 AI API Key">
+            <input type="password" id="apiKey" placeholder="输入 AI API Key" autocomplete="off" spellcheck="false">
             <div id="apiKeyDropdown" class="apiURLDropdown"></div>
         </div>
         <small>(e.g., sk-xxxxxx...)</small>
@@ -427,11 +404,12 @@
     </div>
     <div class="setting">
         <label for="aliApiKey">阿里云 API Key <a href="https://help.aliyun.com/zh/model-studio/getting-started/first-api-call-to-qwen" target="_blank">Apply</a></label>
-        <input type="text" id="aliApiKey" placeholder="输入阿里云 API Key">
-        <small id="aliUsage">本月剩余额度 v2 <button type="button" id="aliUsageRemainingV2" class="ali-usage-remaining" title="点击手动修改">36,000</button> 秒 / v1 <button type="button" id="aliUsageRemainingV1" class="ali-usage-remaining" title="点击手动修改">36,000</button> 秒<br><a href="https://bailian.console.aliyun.com/cn-beijing?tab=costing-balance#/costing-balance/free-quota?modelType=Audio" target="_blank">查看额度</a> 建议开启用完即停</small>
+        <input type="password" id="aliApiKey" placeholder="输入阿里云 API Key" autocomplete="off" spellcheck="false">
+        <small>音频转写使用 Paraformer-v2，按阿里云百炼的计费规则结算；用量与额度以阿里云控制台为准。</small>
         <small>(用于 Paraformer 语音识别，例如: sk-xxxxxx...)</small>
     </div>
     <div id="status"></div>
+    <script src="shared-utils.js"></script>
     <script src="popup.js"></script>
 </body>
 </html>

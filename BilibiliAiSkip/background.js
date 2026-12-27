@@ -1,81 +1,60 @@
+importScripts('shared-utils.js');
+
+const shared = globalThis.BilibiliAiSkipShared;
+const REQUEST_TIMEOUT_MS = 30000;
+const OPENAI_TIMEOUT_MS = 120000;
+const AUDIO_TIMEOUT_MS = 120000;
+const MAX_JSON_RESPONSE_BYTES = 5 * 1024 * 1024;
+const MAX_AUDIO_BYTES = 200 * 1024 * 1024;
+const SETTING_KEYS = ['autoJump', 'enabled', 'tagFilter', 'apiKey', 'apiURL', 'apiModel', 'audioEnabled', 'autoAudio', 'aliApiKey'];
+
+function isTrustedSender(sender) {
+  if (!sender || sender.id !== chrome.runtime.id) return false;
+  let senderUrl;
+  try {
+    senderUrl = new URL(sender.url || '');
+  } catch {
+    return false;
+  }
+  if (senderUrl.protocol === 'chrome-extension:' && senderUrl.hostname === chrome.runtime.id) {
+    return true;
+  }
+  if (senderUrl.protocol !== 'https:' && senderUrl.protocol !== 'http:') return false;
+  return senderUrl.hostname === 'bilibili.com' || senderUrl.hostname.endsWith('.bilibili.com');
+}
+
+/** @param {unknown} value @returns {value is Record<string, any>} */
+function isPlainObject(value) {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
-  if (message.action === "fetchDashScope") {
-    fetch(message.url, {
-      method: message.method || "POST",
-      headers: {
-        "Authorization": `Bearer ${message.apiKey}`,
-        "Content-Type": "application/json",
-        "X-DashScope-Async": "enable",
-        ...(message.ossResourceResolve ? { "X-DashScope-OssResourceResolve": "enable" } : {})
-      },
-      body: JSON.stringify(message.body)
-    })
-    .then(response => response.json())
-    .then(data => sendResponse({ success: true, data }))
-    .catch(error => sendResponse({ success: false, error: error.message }));
-    return true;
+  if (!message || typeof message !== 'object' || typeof message.action !== 'string') return;
+  if (!isTrustedSender(sender)) {
+    sendResponse({ success: false, error: 'Untrusted sender' });
+    return;
   }
-  if (message.action === "fetchOpenAI") {
-    fetchOpenAI(message.body)
-    .then(data => sendResponse({ success: true, data }))
-    .catch(error => sendResponse({ success: false, error: error.message }));
+
+  const respond = promise => {
+    promise
+      .then(data => sendResponse({ success: true, data }))
+      .catch(error => sendResponse({ success: false, error: error?.message || String(error) }));
     return true;
-  }
-  if (message.action === "getAliUsage") {
-    getAliUsage(message.apiKey, message.model)
-    .then(data => sendResponse({ success: true, data }))
-    .catch(error => sendResponse({ success: false, error: error.message }));
-    return true;
-  }
-  if (message.action === "setAliRemaining") {
-    setAliRemaining(message.apiKey, message.model, message.remaining)
-    .then(data => sendResponse({ success: true, data }))
-    .catch(error => sendResponse({ success: false, error: error.message }));
-    return true;
-  }
-  if (message.action === "recordAliUsage") {
-    recordAliUsage(message.apiKey, message.model, message.duration, message.taskId)
-    .then(data => sendResponse({ success: true, data }))
-    .catch(error => sendResponse({ success: false, error: error.message }));
-    return true;
-  }
-  if (message.action === "openApiSettings") {
-    openApiSettings(sender.tab?.windowId, sender.tab?.id, message.origin)
-    .then(() => sendResponse({ success: true }))
-    .catch(error => sendResponse({ success: false, error: error.message }));
-    return true;
-  }
-  if (message.action === "reloadApiSourceTab") {
-    reloadApiSourceTab(message.origin)
-    .then(() => sendResponse({ success: true }))
-    .catch(error => sendResponse({ success: false, error: error.message }));
-    return true;
-  }
-  if (message.action === "uploadDashScopeTemp") {
-    uploadDashScopeTemp(message.audioUrl, message.apiKey, message.model || "paraformer-v2")
-    .then(url => sendResponse({ success: true, url }))
-    .catch(error => sendResponse({ success: false, error: error.message }));
-    return true;
-  }
-  if (message.action === "dbQuery") {
-    fetch(message.url, {
-      method: message.method || "POST",
-      headers: {
-        "Authorization": `Bearer ${message.cfApiKey}`,
-        "Content-Type": "application/json"
-      },
-      body: JSON.stringify(message.body)
-    })
-    .then(response => response.json())
-    .then(data => sendResponse({ success: true, data }))
-    .catch(error => sendResponse({ success: false, error: error.message }));
-    return true;
-  }
-  if (message.action === "kvQuery") {
-    getConfig(message.k)
-    .then(data => sendResponse({ success: true, data: data }))
-    .catch(error => sendResponse({ success: false, error: error }));
-    return true;
+  };
+
+  switch (message.action) {
+    case 'fetchDashScope':
+      return respond(fetchDashScopeRequest(message));
+    case 'fetchOpenAI':
+      return respond(fetchOpenAI(message.body));
+    case 'openApiSettings':
+      return respond(openApiSettings(sender.tab?.windowId, sender.tab?.id, message.origin));
+    case 'reloadApiSourceTab':
+      return respond(reloadApiSourceTab(message.origin));
+    case 'uploadDashScopeTemp':
+      return respond(uploadDashScopeTemp(message.audioUrl, message.apiKey, message.model || 'paraformer-v2'));
+    default:
+      return;
   }
 });
 
@@ -83,20 +62,20 @@ let apiPermissionReloadInProgress = false;
 
 chrome.permissions.onAdded.addListener(permissions => {
   handleApiPermissionAdded(permissions).catch(error => {
-    console.warn("Failed to refresh the API source tab:", error);
+    console.warn('Failed to refresh the API source tab:', error);
   });
 });
 
 async function handleApiPermissionAdded(permissions) {
   const grantedOrigins = permissions.origins || [];
-  const { apiPermissionOrigin } = await chrome.storage.local.get("apiPermissionOrigin");
+  const { apiPermissionOrigin } = await chrome.storage.local.get('apiPermissionOrigin');
   if (apiPermissionOrigin && grantedOrigins.includes(apiPermissionOrigin)) {
     await reloadApiSourceTab(apiPermissionOrigin);
   }
 }
 
 async function openApiSettings(windowId, sourceTabId, origin) {
-  if (Number.isInteger(sourceTabId) && typeof origin === "string") {
+  if (Number.isInteger(sourceTabId) && typeof origin === 'string') {
     await chrome.storage.local.set({
       apiPermissionSourceTabId: sourceTabId,
       apiPermissionOrigin: origin
@@ -113,7 +92,7 @@ async function openApiSettings(windowId, sourceTabId, origin) {
   }
 
   const createOptions = {
-    url: chrome.runtime.getURL("popup.html"),
+    url: chrome.runtime.getURL('popup.html'),
     active: true
   };
 
@@ -128,164 +107,170 @@ async function reloadApiSourceTab(origin) {
   if (apiPermissionReloadInProgress) return;
   apiPermissionReloadInProgress = true;
   try {
-    const { apiPermissionSourceTabId, apiPermissionOrigin } = await chrome.storage.local.get([
-      "apiPermissionSourceTabId",
-      "apiPermissionOrigin"
-    ]);
+    const stored = /** @type {Record<string, any>} */ (await chrome.storage.local.get([
+      'apiPermissionSourceTabId',
+      'apiPermissionOrigin'
+    ]));
+    const { apiPermissionSourceTabId, apiPermissionOrigin } = stored;
     if (!Number.isInteger(apiPermissionSourceTabId) || !apiPermissionOrigin) return;
     if (origin && origin !== apiPermissionOrigin) return;
-    if (!await chrome.permissions.contains({ origins: [apiPermissionOrigin] })) return;
+    if (!await chrome.permissions.contains({ origins: [String(apiPermissionOrigin)] })) return;
 
-    await chrome.storage.local.remove(["apiPermissionSourceTabId", "apiPermissionOrigin"]);
-    await chrome.tabs.reload(apiPermissionSourceTabId);
+    await chrome.storage.local.remove(['apiPermissionSourceTabId', 'apiPermissionOrigin']);
+    await chrome.tabs.reload(Number(apiPermissionSourceTabId));
   } finally {
     apiPermissionReloadInProgress = false;
   }
 }
 
-async function fetchOpenAI(body) {
-  const stored = await chrome.storage.sync.get(['apiURL', 'apiKey', 'config']);
-  const url = new URL(stored.apiURL ?? stored.config?.apiURL);
-  const apiKey = stored.apiKey ?? stored.config?.apiKey;
-  const isLocalHttp = url.protocol === "http:" &&
-    (url.hostname === "localhost" || url.hostname === "127.0.0.1");
-  if (url.protocol !== "https:" && !isLocalHttp) {
-    throw new Error("Only HTTPS or local HTTP API URLs are supported");
+async function fetchWithTimeout(url, options = {}, timeoutMs = REQUEST_TIMEOUT_MS) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...options, signal: controller.signal });
+  } catch (error) {
+    if (error?.name === 'AbortError') {
+      throw new Error(`请求超时（${Math.round(timeoutMs / 1000)} 秒）`);
+    }
+    throw error;
+  } finally {
+    clearTimeout(timer);
   }
+}
 
-  const origin = `${url.protocol}//${url.hostname}/*`;
-  if (!await chrome.permissions.contains({ origins: [origin] })) {
-    throw new Error(`Missing API access permission for ${origin}. Grant it in the extension settings.`);
+async function readLimitedText(response, maxBytes) {
+  const contentLength = Number(response.headers.get('content-length'));
+  if (Number.isFinite(contentLength) && contentLength > maxBytes) {
+    throw new Error(`响应体超过上限（${maxBytes} 字节）`);
   }
+  const text = await response.text();
+  if (text.length > maxBytes) {
+    throw new Error(`响应体超过上限（${maxBytes} 字节）`);
+  }
+  return text;
+}
 
-  const response = await fetch(url.href, {
-    method: "POST",
-    headers: {
-      "Authorization": `Bearer ${apiKey}`,
-      "Content-Type": "application/json"
-    },
-    body: JSON.stringify(body)
-  });
-  const data = await response.json();
+async function fetchJsonWithTimeout(url, options = {}, timeoutMs = REQUEST_TIMEOUT_MS, maxBytes = MAX_JSON_RESPONSE_BYTES) {
+  const response = await fetchWithTimeout(url, options, timeoutMs);
+  const contentType = (response.headers.get('content-type') || '').toLowerCase();
+  if (contentType && !contentType.includes('json') && !contentType.includes('text/plain')) {
+    throw new Error(`API 返回了非 JSON 内容（${contentType}，HTTP ${response.status}）`);
+  }
+  const text = await readLimitedText(response, maxBytes);
+  let data = null;
+  if (text.trim()) {
+    try {
+      data = JSON.parse(text);
+    } catch {
+      throw new Error(`API 返回的 JSON 无法解析（HTTP ${response.status}）`);
+    }
+  }
   if (!response.ok) {
-    throw new Error(`API request failed (${response.status}): ${data.error?.message || data.message || response.statusText}`);
+    const detail = data?.error?.message || data?.message || data?.error || response.statusText || 'Unknown error';
+    throw new Error(`API request failed (${response.status}): ${typeof detail === 'string' ? detail : JSON.stringify(detail)}`);
   }
+  if (data === null) throw new Error('API 返回空响应');
   return data;
 }
 
-const ALI_MONTHLY_QUOTA_SECONDS = 36000;
-let aliUsageUpdateQueue = Promise.resolve();
+async function fetchDashScopeRequest(message) {
+  const endpoint = shared.normalizeDashScopeEndpoint(message.url, message.method);
+  const apiKey = typeof message.apiKey === 'string' ? message.apiKey.trim() : '';
+  if (!apiKey) throw new Error('Missing DashScope API key');
+
+  const headers = { Authorization: `Bearer ${apiKey}` };
+  const options = { method: endpoint.method, headers };
+  if (endpoint.isSubmit) {
+    if (!isPlainObject(message.body)) throw new Error('Invalid DashScope request body');
+    headers['Content-Type'] = 'application/json';
+    headers['X-DashScope-Async'] = 'enable';
+    if (message.ossResourceResolve) headers['X-DashScope-OssResourceResolve'] = 'enable';
+    options.body = JSON.stringify(message.body);
+  } else if (message.body !== undefined) {
+    throw new Error('DashScope task query does not accept a body');
+  }
+  return fetchJsonWithTimeout(endpoint.url, options);
+}
+
+async function fetchOpenAI(body) {
+  const stored = /** @type {Record<string, any>} */ (await chrome.storage.sync.get(null));
+  let config = pickConfig(stored.config, stored);
+  const hasSyncedSettings = (isPlainObject(stored.config) && Object.keys(stored.config).length > 0) ||
+    SETTING_KEYS.some(key => stored[key] !== undefined);
+  if (!hasSyncedSettings) {
+    // 升级/迁移尚未完成时回退到 v2.3.32 的本机设置，避免首次请求误报缺少 Key。
+    const local = /** @type {Record<string, any>} */ (await chrome.storage.local.get(null));
+    config = pickConfig(local.config, local);
+  }
+  const url = shared.parseHttpUrl(config.apiURL);
+  if (!url) throw new Error('Only HTTPS or local HTTP API URLs are supported');
+  const apiKey = config.apiKey;
+  if (typeof apiKey !== 'string' || !apiKey.trim()) {
+    throw new Error('Missing API key. Set it in the extension settings.');
+  }
+  if (!isPlainObject(body)) throw new Error('Invalid API request body');
+
+  const origin = shared.getApiOrigin(url.href);
+  if (!origin || !await chrome.permissions.contains({ origins: [origin] })) {
+    throw new Error(`Missing API access permission for ${origin}. Grant it in the extension settings.`);
+  }
+
+  return fetchJsonWithTimeout(url.href, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${apiKey.trim()}`,
+      'Content-Type': 'application/json'
+    },
+    body: JSON.stringify(body)
+  }, OPENAI_TIMEOUT_MS);
+}
 
 function normalizeAliModel(model) {
-  const value = model || "paraformer-v2";
-  if (value !== "paraformer-v1" && value !== "paraformer-v2") {
-    throw new Error("不支持的 Paraformer 模型");
+  const value = model || 'paraformer-v2';
+  if (value !== 'paraformer-v1' && value !== 'paraformer-v2') {
+    throw new Error('不支持的 Paraformer 模型');
   }
   return value;
 }
 
-function getAliUsageStorageKey(apiKey, model) {
-  const key = String(apiKey || "").trim();
-  if (!key) throw new Error("请输入阿里云 API Key");
-  const normalizedModel = normalizeAliModel(model);
-
-  let hash = 2166136261;
-  for (let i = 0; i < key.length; i++) {
-    hash ^= key.charCodeAt(i);
-    hash = Math.imul(hash, 16777619);
-  }
-  const now = new Date();
-  const month = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
-  const legacyV2Key = `aliUsage:${month}:${(hash >>> 0).toString(16)}:${key.length}`;
-  return normalizedModel === "paraformer-v2" ? legacyV2Key : `${legacyV2Key}:${normalizedModel}`;
-}
-
-async function getAliUsage(apiKey, model) {
-  const normalizedModel = normalizeAliModel(model);
-  const storageKey = getAliUsageStorageKey(apiKey, normalizedModel);
-  const stored = await chrome.storage.local.get(storageKey);
-  const record = stored[storageKey] || {};
-  return {
-    model: normalizedModel,
-    used: Number(record.used) || 0,
-    limit: ALI_MONTHLY_QUOTA_SECONDS,
-    remaining: Math.max(ALI_MONTHLY_QUOTA_SECONDS - (Number(record.used) || 0), 0)
-  };
-}
-
-function updateAliUsage(apiKey, model, update) {
-  const normalizedModel = normalizeAliModel(model);
-  const storageKey = getAliUsageStorageKey(apiKey, normalizedModel);
-  const run = async () => {
-    const stored = await chrome.storage.local.get(storageKey);
-    const record = stored[storageKey] || { used: 0, taskIds: [] };
-    const updated = update(record);
-    await chrome.storage.local.set({ [storageKey]: updated });
-    const used = Number(updated.used) || 0;
-    return {
-      model: normalizedModel,
-      used,
-      limit: ALI_MONTHLY_QUOTA_SECONDS,
-      remaining: Math.max(ALI_MONTHLY_QUOTA_SECONDS - used, 0)
-    };
-  };
-  aliUsageUpdateQueue = aliUsageUpdateQueue.then(run, run);
-  return aliUsageUpdateQueue;
-}
-
-function setAliRemaining(apiKey, model, remaining) {
-  const seconds = Number(remaining);
-  if (!Number.isFinite(seconds) || seconds < 0 || seconds > ALI_MONTHLY_QUOTA_SECONDS) {
-    throw new Error(`剩余额度必须是 0 到 ${ALI_MONTHLY_QUOTA_SECONDS} 之间的数字`);
-  }
-  return updateAliUsage(apiKey, model, record => ({
-    ...record,
-    used: ALI_MONTHLY_QUOTA_SECONDS - seconds,
-    taskIds: Array.isArray(record.taskIds) ? record.taskIds : []
-  }));
-}
-
-function recordAliUsage(apiKey, model, duration, taskId) {
-  const seconds = Number(duration);
-  if (!Number.isFinite(seconds) || seconds <= 0) throw new Error("任务用量无效");
-  const id = String(taskId || "").trim();
-  if (!id) throw new Error("任务 ID 无效");
-
-  return updateAliUsage(apiKey, model, record => {
-    const taskIds = Array.isArray(record.taskIds) ? record.taskIds : [];
-    if (taskIds.includes(id)) return record;
-    return {
-      used: (Number(record.used) || 0) + seconds,
-      taskIds: [...taskIds, id].slice(-1000)
-    };
-  });
-}
-
 async function uploadDashScopeTemp(audioUrl, apiKey, model) {
-  const sourceUrl = new URL(audioUrl);
-  if (!/(^|\.)bilivideo\.(com|cn)$/i.test(sourceUrl.hostname)) {
-    throw new Error("Unsupported Bilibili audio host");
+  const normalizedModel = normalizeAliModel(model);
+  const normalizedKey = typeof apiKey === 'string' ? apiKey.trim() : '';
+  if (!normalizedKey) throw new Error('Missing DashScope API key');
+  let sourceUrl;
+  try {
+    sourceUrl = new URL(audioUrl);
+  } catch {
+    throw new Error('Unsupported Bilibili audio URL');
+  }
+  if (!/^https?:$/.test(sourceUrl.protocol) || sourceUrl.username || sourceUrl.password ||
+      !/(^|\.)bilivideo\.(com|cn)$/i.test(sourceUrl.hostname)) {
+    throw new Error('Unsupported Bilibili audio host');
   }
 
   await ensureBilibiliAudioHeaders();
-  const audioResponse = await fetch(sourceUrl.href, { method: "GET", cache: "no-store" });
+  const audioResponse = await fetchWithTimeout(sourceUrl.href, { method: 'GET', cache: 'no-store' }, AUDIO_TIMEOUT_MS);
   if (!audioResponse.ok) {
     throw new Error(`Bilibili audio download failed: ${audioResponse.status}`);
   }
-
   const audioBlob = await audioResponse.blob();
-  const policyResponse = await fetch(
-    `https://dashscope.aliyuncs.com/api/v1/uploads?action=getPolicy&model=${encodeURIComponent(model)}`,
-    { headers: { "Authorization": `Bearer ${apiKey}` } }
-  );
-  if (!policyResponse.ok) {
-    throw new Error(`DashScope upload policy failed: ${policyResponse.status}`);
+  if (audioBlob.size > MAX_AUDIO_BYTES) {
+    throw new Error('Audio file exceeds the 200 MB safety limit');
   }
 
-  const policyResult = await policyResponse.json();
+  const policyUrl = `https://dashscope.aliyuncs.com/api/v1/uploads?action=getPolicy&model=${encodeURIComponent(normalizedModel)}`;
+  const policyResult = await fetchJsonWithTimeout(policyUrl, {
+    headers: { Authorization: `Bearer ${normalizedKey}` }
+  });
   const policy = policyResult.data;
-  if (!policy?.upload_host || !policy?.upload_dir) {
-    throw new Error(policyResult.message || "Invalid DashScope upload policy");
+  if (!isPlainObject(policy) || typeof policy.upload_host !== 'string' || typeof policy.upload_dir !== 'string') {
+    throw new Error(policyResult.message || 'Invalid DashScope upload policy');
+  }
+  const requiredPolicyFields = [
+    'oss_access_key_id', 'signature', 'policy', 'x_oss_object_acl', 'x_oss_forbid_overwrite'
+  ];
+  if (requiredPolicyFields.some(field => typeof policy[field] !== 'string')) {
+    throw new Error('Invalid DashScope upload policy');
   }
 
   const maxBytes = Number(policy.max_file_size_mb) * 1024 * 1024;
@@ -294,23 +279,24 @@ async function uploadDashScopeTemp(audioUrl, apiKey, model) {
   }
 
   const uploadHost = new URL(policy.upload_host);
-  if (uploadHost.protocol !== "https:" || !uploadHost.hostname.endsWith(".aliyuncs.com")) {
-    throw new Error("Invalid DashScope upload host");
+  if (uploadHost.protocol !== 'https:' || uploadHost.username || uploadHost.password ||
+      !/^[a-z0-9.-]+\.aliyuncs\.com$/i.test(uploadHost.hostname)) {
+    throw new Error('Invalid DashScope upload host');
   }
 
   const fileName = `${crypto.randomUUID()}.m4a`;
   const key = `${policy.upload_dir}/${fileName}`;
   const form = new FormData();
-  form.append("OSSAccessKeyId", policy.oss_access_key_id);
-  form.append("Signature", policy.signature);
-  form.append("policy", policy.policy);
-  form.append("x-oss-object-acl", policy.x_oss_object_acl);
-  form.append("x-oss-forbid-overwrite", policy.x_oss_forbid_overwrite);
-  form.append("key", key);
-  form.append("success_action_status", "200");
-  form.append("file", audioBlob, fileName);
+  form.append('OSSAccessKeyId', policy.oss_access_key_id);
+  form.append('Signature', policy.signature);
+  form.append('policy', policy.policy);
+  form.append('x-oss-object-acl', policy.x_oss_object_acl);
+  form.append('x-oss-forbid-overwrite', policy.x_oss_forbid_overwrite);
+  form.append('key', key);
+  form.append('success_action_status', '200');
+  form.append('file', audioBlob, fileName);
 
-  const uploadResponse = await fetch(uploadHost.href, { method: "POST", body: form });
+  const uploadResponse = await fetchWithTimeout(uploadHost.href, { method: 'POST', body: form }, AUDIO_TIMEOUT_MS);
   if (!uploadResponse.ok) {
     throw new Error(`DashScope temporary upload failed: ${uploadResponse.status}`);
   }
@@ -325,80 +311,131 @@ async function ensureBilibiliAudioHeaders() {
       id: 1,
       priority: 1,
       action: {
-        type: "modifyHeaders",
+        type: 'modifyHeaders',
         requestHeaders: [{
-          header: "Referer",
-          operation: "set",
-          value: "https://www.bilibili.com/"
+          header: 'Referer',
+          operation: 'set',
+          value: 'https://www.bilibili.com/'
         }]
       },
       condition: {
-        regexFilter: "^https?://[^/]+\\.bilivideo\\.(com|cn)/",
-        resourceTypes: ["xmlhttprequest"]
+        regexFilter: '^https?://[^/]+\\.bilivideo\\.(com|cn)/',
+        resourceTypes: ['xmlhttprequest']
       }
     }]
   });
 }
 
-async function initConfig() {
-  const [config, banModels] = await Promise.all([
-    getConfig('bilijump-config'),
-    getConfig('bilijump-ai-ban-model')
-  ]);
+const DEFAULT_CONFIG = {
+  aliApiKey: '',
+  aliApiURL: 'https://dashscope.aliyuncs.com/api/v1/services/audio/asr/transcription',
+  aliTaskURL: 'https://dashscope.aliyuncs.com/api/v1/tasks/',
+  apiKey: '',
+  apiModel: '',
+  apiURL: '',
+  audioEnabled: true,
+  autoAudio: false,
+  autoJump: false,
+  enabled: true,
+  tagFilter: ''
+};
+const DEFAULT_BAN_MODELS = ['glm-4-flash'];
 
-  await chrome.storage.sync.set({
-    config: config ?? {
-      "aliApiKey": "",
-      "aliApiURL": "https://dashscope.aliyuncs.com/api/v1/services/audio/asr/transcription",
-      "aliTaskURL": "https://dashscope.aliyuncs.com/api/v1/tasks/",
-      "apiKey": "",
-      "apiModel": "",
-      "apiURL": "",
-      "audioEnabled": true,
-      "autoAudio": false,
-      "autoJump": false,
-      "cfApiKey": "Dmlpe9TkvsvBCE0N-FkqeRkN5ANCyHTnUSnAtGCH",
-      "cfApiURL": "https://api.cloudflare.com/client/v4/accounts/34c49ed8e1d2bd41c330fb65de4c5890/d1/database/c1ad567a-2375-49b4-83e2-d1de52a0902f/query",
-      "enabled": true
-    },
-    banModels: banModels ?? ["glm-4-flash"]
-  });
-}
-
-async function getConfig(k) {
-  let url = `https://api.cloudflare.com/client/v4/accounts/34c49ed8e1d2bd41c330fb65de4c5890/storage/kv/namespaces/1c7e51cc9ae546748c5afc55df196f85/values/${encodeURIComponent(k)}`;
-  for (let i = 0; i < 3; i++) {
-    try {
-      const response = await fetch(url, { headers: { "Authorization": `Bearer Dmlpe9TkvsvBCE0N-FkqeRkN5ANCyHTnUSnAtGCH`, "Content-Type": "application/json"} });
-      if (response.ok) {
-        return await response.json();
-      }
-    } catch {
-      // Ignore errors to allow for retry
+function pickConfig(...sources) {
+  const config = { ...DEFAULT_CONFIG };
+  for (const source of sources) {
+    if (!isPlainObject(source)) continue;
+    for (const key of Object.keys(DEFAULT_CONFIG)) {
+      if (source[key] !== undefined) config[key] = source[key];
     }
   }
-  return null;
+  return config;
+}
+
+function normalizeBanModels(value) {
+  return Array.isArray(value)
+    ? value.filter(item => typeof item === 'string' && item.trim()).map(item => item.trim()).slice(0, 100)
+    : null;
+}
+
+async function initConfig() {
+  const [localData, syncData] = await Promise.all([
+    chrome.storage.local.get(null),
+    chrome.storage.sync.get(null)
+  ]);
+
+  const hasSyncConfig = isPlainObject(syncData.config) && Object.keys(syncData.config).length > 0;
+  const hasSyncTopLevel = Object.keys(DEFAULT_CONFIG).some(key => syncData[key] !== undefined);
+
+  // 同步存储里的 config 是设置与 API Key 的唯一事实来源；仅在首次/升级时从旧布局迁移。
+  let config;
+  if (hasSyncConfig) {
+    config = pickConfig(syncData.config);
+  } else if (hasSyncTopLevel) {
+    config = pickConfig(syncData);
+  } else {
+    config = pickConfig(localData.config, localData);
+  }
+
+  const legacySyncKeys = [
+    ...Object.keys(DEFAULT_CONFIG),
+    'settingsMigrated',
+    'banModels',
+    'prompt',
+    'apiHistory'
+  ];
+  const needsSyncMigration = !hasSyncConfig ||
+    syncData.settingsStorageVersion !== 2 ||
+    hasSyncTopLevel ||
+    legacySyncKeys.some(key => syncData[key] !== undefined);
+  if (needsSyncMigration) {
+    await chrome.storage.sync.set({ config, settingsStorageVersion: 2 });
+    const keysToRemove = legacySyncKeys.filter(key => syncData[key] !== undefined);
+    if (keysToRemove.length) await chrome.storage.sync.remove(keysToRemove);
+  }
+
+  const banModels = normalizeBanModels(localData.banModels) ||
+    normalizeBanModels(syncData.banModels) || [...DEFAULT_BAN_MODELS];
+  const prompt = (typeof localData.prompt === 'string' && localData.prompt)
+    ? localData.prompt
+    : (typeof syncData.prompt === 'string' ? syncData.prompt : '');
+  const toSet = {
+    banModels,
+    apiHistory: shared.normalizeApiHistory(localData.apiHistory ?? syncData.apiHistory)
+  };
+  if (prompt) toSet.prompt = prompt;
+  await chrome.storage.local.set(toSet);
+
+  // 设置/API Key 已迁入 sync.config；清理 v2.3.32 的本地副本与旧版本遗留字段。
+  await chrome.storage.local.remove([...Object.keys(DEFAULT_CONFIG), 'config', 'settingsMigrated', 'settingsStorageVersion']);
+  await chrome.storage.local.remove(['uid', 'cfApiKey', 'cfApiURL']);
 }
 
 async function loadPrompt() {
   const promptURL = chrome.runtime.getURL('prompt.txt');
-  const response = await fetch(promptURL);
-  while(!response.ok) {
-    response = await fetch(promptURL);
+  let lastError = null;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const response = await fetchWithTimeout(promptURL, { cache: 'no-store' }, 10000);
+      if (!response.ok) throw new Error(`Failed to load prompt.txt: HTTP ${response.status}`);
+      const promptText = await response.text();
+      if (!promptText.trim()) throw new Error('prompt.txt is empty');
+      await chrome.storage.local.set({ prompt: promptText });
+      return;
+    } catch (error) {
+      lastError = error;
+      if (attempt < 2) await new Promise(resolve => setTimeout(resolve, 300 * (attempt + 1)));
+    }
   }
-  const promptText = await response.text();
-  await chrome.storage.sync.set({ prompt: promptText });
+  throw lastError;
 }
 
-chrome.runtime.onInstalled.addListener(async () => {
-  let uid = await chrome.storage.sync.get('uid');
-  if(!uid?.uid) {
-    chrome.storage.sync.set({uid: crypto.randomUUID()});
-  }
-  await initConfig();
-  await loadPrompt();
+chrome.runtime.onInstalled.addListener(() => {
+  initConfig()
+    .then(loadPrompt)
+    .catch(error => console.warn('Initialization failed:', error));
 });
 
-chrome.runtime.onStartup.addListener(async () => {
-  await initConfig();
+chrome.runtime.onStartup.addListener(() => {
+  initConfig().catch(error => console.warn('Configuration migration failed:', error));
 });

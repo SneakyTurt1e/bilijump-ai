@@ -1,172 +1,241 @@
 document.addEventListener('DOMContentLoaded', () => {
+    const shared = globalThis.BilibiliAiSkipShared;
     const keys = ['autoJump', 'enabled', 'tagFilter', 'apiKey', 'apiURL', 'apiModel', 'audioEnabled', 'autoAudio', 'aliApiKey'];
-    const apiURLInput = document.getElementById('apiURL');
+    const configKeys = [...keys, 'aliApiURL', 'aliTaskURL'];
+    /** @param {string} id @returns {HTMLInputElement} */
+    const inputById = id => /** @type {HTMLInputElement} */ (document.getElementById(id));
+    const apiURLInput = inputById('apiURL');
     const apiURLDrop = document.getElementById('apiURLDropdown');
-    const apiKeyInput = document.getElementById('apiKey');
+    const apiKeyInput = inputById('apiKey');
     const apiKeyDrop = document.getElementById('apiKeyDropdown');
     const apiAccessStatus = document.getElementById('apiAccessStatus');
-    const aliApiKeyInput = document.getElementById('aliApiKey');
-    const aliUsage = document.getElementById('aliUsage');
-    const aliUsageRemaining = {
-        'paraformer-v2': document.getElementById('aliUsageRemainingV2'),
-        'paraformer-v1': document.getElementById('aliUsageRemainingV1')
-    };
-    const freeOption = document.getElementById('free');
-    let aiConfig;
-    let aliUsageRequestId = 0;
+    const status = document.getElementById('status');
+    let historyEntries = [];
+    let statusTimer = null;
 
-    const formatNumber = value => Number(value).toLocaleString('zh-CN', {maximumFractionDigits: 4});
-
-    const showAliUsage = (model, data) => {
-        const button = aliUsageRemaining[model];
-        button.textContent = formatNumber(data.remaining);
-        button.dataset.remaining = String(data.remaining);
-        button.disabled = false;
-        aliUsage.title = '根据本扩展分别记录的模型任务用量计算；点击剩余额度可手动修改';
-    };
-
-    const loadAliUsage = () => {
-        const apiKey = aliApiKeyInput.value.trim();
-        const requestId = ++aliUsageRequestId;
-        if (!apiKey) {
-            Object.values(aliUsageRemaining).forEach(button => {
-                button.textContent = '36,000';
-                button.dataset.remaining = '36000';
-                button.disabled = true;
-            });
-            aliUsage.title = '请先输入阿里云 API Key';
-            return;
-        }
-
-        Object.entries(aliUsageRemaining).forEach(([model, button]) => {
-            button.textContent = '...';
-            chrome.runtime.sendMessage({action: 'getAliUsage', apiKey, model}, response => {
-                if (requestId !== aliUsageRequestId || apiKey !== aliApiKeyInput.value.trim()) return;
-                if (chrome.runtime.lastError || !response?.success) {
-                    button.textContent = '--';
-                    button.disabled = true;
-                    aliUsage.title = chrome.runtime.lastError?.message || response?.error || '读取失败';
-                    return;
-                }
-                showAliUsage(model, response.data);
-            });
-        });
-    };
-
-    const scheduleAliUsageLoad = debounce(loadAliUsage, 300);
-
-    Object.entries(aliUsageRemaining).forEach(([model, button]) => {
-        button.addEventListener('click', () => {
-            const apiKey = aliApiKeyInput.value.trim();
-            if (!apiKey) {
-                alert('请先输入阿里云 API Key');
+    const storageGet = (area, query) => new Promise((resolve, reject) => {
+        chrome.storage[area].get(query, result => {
+            if (chrome.runtime.lastError) {
+                reject(new Error(chrome.runtime.lastError.message));
                 return;
             }
-            const input = prompt(`请输入 ${model} 剩余额度（秒）`, button.dataset.remaining || '36000');
-            if (input === null) return;
-            const remaining = Number(input.replace(/,/g, '').trim());
-            if (!Number.isFinite(remaining) || remaining < 0 || remaining > 36000) {
-                alert('请输入 0 到 36,000 之间的数字');
-                return;
-            }
-            chrome.runtime.sendMessage({action: 'setAliRemaining', apiKey, model, remaining}, response => {
-                if (chrome.runtime.lastError || !response?.success) {
-                    alert(chrome.runtime.lastError?.message || response?.error || '保存失败');
-                    return;
-                }
-                showAliUsage(model, response.data);
-            });
+            resolve(result || {});
         });
     });
 
-    const save = debounce(() => {
-        const settings = Object.fromEntries(keys.map(key => {
-            const element = document.getElementById(key);
-            return [key, element.type === 'checkbox' ? element.checked : element.value.trim()];
-        }));
-
-        if (settings.apiKey && settings.apiURL && settings.apiModel) {
-            chrome.storage.sync.get({apiHistory: {}}, result => {
-                result.apiHistory[settings.apiKey] = {url: settings.apiURL, model: settings.apiModel};
-                chrome.storage.sync.set({apiHistory: result.apiHistory});
-            });
-        }
-
-        chrome.storage.sync.set(settings, () => {
-            chrome.action.setIcon({path: settings.enabled ? 'icons/icon48_red_3.png' : 'icons/icon48_blue.png'});
-            const status = document.getElementById('status');
-            status.textContent = 'Saved';
-            status.classList.add('show');
-            setTimeout(() => (status.classList.remove('show'), status.textContent = ''), 1000);
+    const storageSet = (area, value) => new Promise((resolve, reject) => {
+        chrome.storage[area].set(value, () => {
+            if (chrome.runtime.lastError) {
+                reject(new Error(chrome.runtime.lastError.message));
+                return;
+            }
+            resolve();
         });
-    }, 300);
+    });
 
-    const getApiOrigin = () => {
+    const showStatus = (message, isError = false) => {
+        status.textContent = message;
+        status.classList.toggle('error', isError);
+        status.classList.add('show');
+        if (statusTimer) clearTimeout(statusTimer);
+        statusTimer = setTimeout(() => {
+            status.classList.remove('show', 'error');
+            status.textContent = '';
+        }, isError ? 4000 : 1000);
+    };
+
+    const readSettings = () => Object.fromEntries(keys.map(key => {
+        const element = inputById(key);
+        return [key, element.type === 'checkbox' ? element.checked : element.value.trim()];
+    }));
+
+    let saveQueued = false;
+    let saveChain = Promise.resolve();
+
+    const persistSettings = async settings => {
+        const [localStored, syncStored] = await Promise.all([
+            storageGet('local', ['apiHistory']),
+            storageGet('sync', ['config'])
+        ]);
+        const history = shared.normalizeApiHistory(localStored.apiHistory);
+        const updatedHistory = shared.normalizeApiHistory([
+            ...history,
+            {url: settings.apiURL, model: settings.apiModel}
+        ]);
+        const storedConfig = syncStored.config && typeof syncStored.config === 'object' && !Array.isArray(syncStored.config)
+            ? syncStored.config
+            : {};
+        // 只保留已知设置键，避免把旧版本或异常数据中的无关字段写回 sync。
+        const previousConfig = Object.fromEntries(
+            configKeys.filter(key => storedConfig[key] !== undefined).map(key => [key, storedConfig[key]])
+        );
+        // 设置与 API Key 保存在浏览器同步存储；接口历史仍只写本机。
+        await storageSet('sync', {config: {...previousConfig, ...settings}});
+        await storageSet('local', {apiHistory: updatedHistory});
+        historyEntries = updatedHistory;
         try {
-            const url = new URL(apiURLInput.value.trim());
-            const isLocalHttp = url.protocol === 'http:' &&
-                (url.hostname === 'localhost' || url.hostname === '127.0.0.1');
-            return url.protocol === 'https:' || isLocalHttp
-                ? `${url.protocol}//${url.hostname}/*`
-                : null;
+            chrome.action.setIcon(
+                {path: settings.enabled ? 'icons/icon48_red_3.png' : 'icons/icon48_blue.png'},
+                () => void chrome.runtime.lastError
+            );
         } catch {
-            return null;
+            // Icon updates are best-effort and must not lose saved settings.
         }
     };
 
+    const markDirty = () => {
+        saveQueued = true;
+    };
+
+    const flushSave = () => {
+        if (!saveQueued) return saveChain;
+        saveQueued = false;
+        saveChain = saveChain.then(async () => {
+            await persistSettings(readSettings());
+            showStatus('Saved');
+        }).catch(error => {
+            saveQueued = true;
+            showStatus(`保存失败: ${error.message}`, true);
+        });
+        return saveChain;
+    };
+
+    const queueAndFlush = () => {
+        saveQueued = true;
+        void flushSave();
+    };
+
     const updateApiAccessStatus = () => {
-        const origin = getApiOrigin();
+        const origin = shared.getApiOrigin(apiURLInput.value);
         if (!origin) {
             apiAccessStatus.textContent = '请输入有效的 HTTPS API URL，或本机 HTTP 地址';
             return;
         }
 
         chrome.permissions.contains({origins: [origin]}, granted => {
-            if (origin === getApiOrigin()) {
+            if (chrome.runtime.lastError) {
+                apiAccessStatus.textContent = `权限状态读取失败: ${chrome.runtime.lastError.message}`;
+                return;
+            }
+            if (origin === shared.getApiOrigin(apiURLInput.value)) {
                 apiAccessStatus.textContent = granted ? `已授权 ${origin}` : `尚未授权 ${origin}`;
             }
         });
     };
 
-    chrome.storage.sync.get(keys, stored => {
-        chrome.storage.sync.get('config', result => {
-            const defaults = result.config || {};
-            keys.forEach(key => {
-                const element = document.getElementById(key);
-                const value = stored[key] ?? defaults[key] ?? (element.type === 'checkbox' ? false : '');
-                element[element.type === 'checkbox' ? 'checked' : 'value'] = value;
-                element.addEventListener(element.type === 'checkbox' ? 'change' : 'input', save);
-            });
-            updateApiAccessStatus();
-            loadAliUsage();
-        });
-    });
-
-    aliApiKeyInput.addEventListener('input', scheduleAliUsageLoad);
-
-    chrome.runtime.sendMessage({action: 'kvQuery', k: 'bilijump-ai-api-config'}, response => {
-        if (chrome.runtime.lastError || !response?.success) {
-            console.warn('Failed to load free API config:', chrome.runtime.lastError?.message || response?.error);
+    const renderHistory = () => {
+        apiKeyDrop.replaceChildren();
+        const entries = historyEntries.slice().reverse();
+        if (!entries.length) {
+            apiKeyDrop.style.display = 'none';
             return;
         }
-        aiConfig = response.data;
-        freeOption.textContent = aiConfig?.apiDesc || 'free';
-    });
+
+        entries.forEach(entry => {
+            const row = document.createElement('div');
+            row.className = 'dropdown-option';
+            row.style.cssText = 'display: flex; align-items: center; padding: 5px 10px; gap: 10px;';
+
+            const host = document.createElement('span');
+            host.style.cssText = 'flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500;';
+            host.textContent = shared.getApiHost(entry.url);
+
+            const model = document.createElement('small');
+            model.style.cssText = 'color: #aaa; font-family: monospace; white-space: nowrap; flex-shrink: 0;';
+            model.textContent = entry.model;
+
+            const deleteButton = document.createElement('span');
+            deleteButton.className = 'delete-btn';
+            deleteButton.style.cssText = 'color: #999; cursor: pointer; font-size: 18px; line-height: 1; flex-shrink: 0;';
+            deleteButton.title = '删除';
+            deleteButton.textContent = '×';
+
+            row.append(host, model, deleteButton);
+            row.addEventListener('click', async event => {
+                event.stopPropagation();
+                if (event.target === deleteButton) {
+                    historyEntries = historyEntries.filter(item =>
+                        !(item.url === entry.url && item.model === entry.model));
+                    try {
+                        await storageSet('local', {apiHistory: historyEntries});
+                    } catch (error) {
+                        showStatus(`删除失败: ${error.message}`, true);
+                        return;
+                    }
+                    renderHistory();
+                    return;
+                }
+
+                apiURLInput.value = entry.url;
+                inputById('apiModel').value = entry.model;
+                apiKeyInput.value = '';
+                apiKeyDrop.style.display = 'none';
+                updateApiAccessStatus();
+                queueAndFlush();
+                showStatus('已填入历史地址，请重新输入 API Key');
+            });
+            apiKeyDrop.appendChild(row);
+        });
+        apiKeyDrop.style.display = 'block';
+    };
+
+    const init = async () => {
+        try {
+            const [synced, localData] = await Promise.all([
+                storageGet('sync', ['config']),
+                storageGet('local', ['config', 'apiHistory', ...keys])
+            ]);
+            const syncConfig = synced.config && typeof synced.config === 'object' && !Array.isArray(synced.config) &&
+                Object.keys(synced.config).length > 0
+                ? synced.config
+                : null;
+            const localConfig = localData.config && typeof localData.config === 'object' && !Array.isArray(localData.config)
+                ? localData.config
+                : {};
+            // 后台迁移完成前，回退读取 v2.3.32 留在 local 的设置，避免升级后短暂显示空值。
+            const source = syncConfig || localConfig;
+            keys.forEach(key => {
+                const element = inputById(key);
+                const legacyLocalValue = syncConfig ? undefined : localData[key];
+                const value = source[key] ?? legacyLocalValue ?? (element.type === 'checkbox' ? false : '');
+                if (element.type === 'checkbox') {
+                    element.checked = Boolean(value);
+                } else {
+                    element.value = value === undefined || value === null ? '' : String(value);
+                }
+                // 文本输入只标记脏状态，失焦/变更或关闭弹窗时再写一次 sync，避免输入过程频繁触发同步写入配额。
+                element.addEventListener('input', markDirty);
+                element.addEventListener('change', queueAndFlush);
+            });
+            const rawHistory = localData.apiHistory;
+            historyEntries = shared.normalizeApiHistory(rawHistory);
+            if (rawHistory !== undefined && !Array.isArray(rawHistory)) {
+                try {
+                    await storageSet('local', {apiHistory: historyEntries});
+                } catch {
+                    // A later save retries writing the sanitized history.
+                }
+            }
+            updateApiAccessStatus();
+        } catch (error) {
+            showStatus(`读取设置失败: ${error.message}`, true);
+        }
+    };
 
     document.getElementById('grantApiAccess').addEventListener('click', () => {
-        const origin = getApiOrigin();
+        const origin = shared.getApiOrigin(apiURLInput.value);
         if (!origin) {
             apiAccessStatus.textContent = '请输入有效的 HTTPS API URL，或本机 HTTP 地址';
             return;
         }
 
         chrome.permissions.request({origins: [origin]}, granted => {
-            if (origin !== getApiOrigin()) return;
+            if (origin !== shared.getApiOrigin(apiURLInput.value)) return;
             if (chrome.runtime.lastError) {
                 apiAccessStatus.textContent = `授权失败: ${chrome.runtime.lastError.message}`;
             } else if (granted) {
                 apiAccessStatus.textContent = `已授权 ${origin}，正在刷新视频页面`;
-                chrome.runtime.sendMessage({action: "reloadApiSourceTab", origin});
+                chrome.runtime.sendMessage({action: 'reloadApiSourceTab', origin}, () => void chrome.runtime.lastError);
             } else {
                 apiAccessStatus.textContent = `未授予 ${origin}`;
             }
@@ -181,81 +250,44 @@ document.addEventListener('DOMContentLoaded', () => {
     apiURLInput.addEventListener('input', updateApiAccessStatus);
 
     apiURLDrop.addEventListener('click', event => {
-        if (event.target.closest('a')) return;
-        const option = event.target.closest('.dropdown-option');
+        const target = event.target instanceof Element ? event.target : null;
+        if (!target || target.closest('a')) return;
+        const option = target.closest('.dropdown-option');
         if (!option) return;
 
-        if (option === freeOption) {
-            if (!aiConfig) {
-                apiAccessStatus.textContent = '免费 API 配置暂不可用';
-                return;
-            }
-            apiKeyInput.value = aiConfig.apiKey || '';
-            apiURLInput.value = aiConfig.apiURL || '';
-            document.getElementById('apiModel').value = aiConfig.apiModel || '';
-        } else {
-            apiURLInput.value = option.dataset.value || '';
-            apiKeyInput.value = '';
-            document.getElementById('apiModel').value = '';
-        }
+        apiURLInput.value = /** @type {HTMLElement} */ (option).dataset.value || '';
+        apiKeyInput.value = '';
+        inputById('apiModel').value = '';
 
         apiURLDrop.style.display = 'none';
-        save();
         updateApiAccessStatus();
+        queueAndFlush();
     });
 
-    apiKeyInput.addEventListener('click', event => {
+    apiKeyInput.addEventListener('click', async event => {
         event.stopPropagation();
         apiURLDrop.style.display = 'none';
-        chrome.storage.sync.get({apiHistory: {}}, result => {
-            const history = result.apiHistory;
-            if (!Object.keys(history).length) return;
-
-            apiKeyDrop.innerHTML = Object.entries(history).reverse().map(([key, value]) =>
-                `<div class="dropdown-option" data-k="${key}" data-u="${value.url}" data-m="${value.model}" style="display: flex; align-items: center; padding: 5px 10px; gap: 10px;">
-                    <span style="flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500;">
-                        ${new URL(value.url).host}
-                    </span>
-                    <small style="color: #aaa; font-family: monospace; white-space: nowrap; flex-shrink: 0;">
-                        ${key.slice(0, 7)}...${key.slice(-4)}
-                    </small>
-                    <span class="delete-btn" style="color: #999; cursor: pointer; font-size: 18px; line-height: 1; flex-shrink: 0;" title="删除">×</span>
-                </div>`
-            ).join('');
-            apiKeyDrop.style.display = 'block';
-        });
-    });
-
-    apiKeyDrop.addEventListener('click', event => {
-        const option = event.target.closest('.dropdown-option');
-        if (!option) return;
-
-        if (event.target.classList.contains('delete-btn')) {
-            const key = option.dataset.k;
-            option.remove();
-            chrome.storage.sync.get({apiHistory: {}}, result => {
-                delete result.apiHistory[key];
-                chrome.storage.sync.set({apiHistory: result.apiHistory});
-                if (!Object.keys(result.apiHistory).length) apiKeyDrop.style.display = 'none';
-            });
-            return;
+        try {
+            const stored = await storageGet('local', ['apiHistory']);
+            historyEntries = shared.normalizeApiHistory(stored.apiHistory);
+            renderHistory();
+        } catch (error) {
+            showStatus(`读取历史失败: ${error.message}`, true);
         }
-
-        apiKeyInput.value = option.dataset.k;
-        apiURLInput.value = option.dataset.u;
-        document.getElementById('apiModel').value = option.dataset.m;
-        apiKeyDrop.style.display = 'none';
-        save();
-        updateApiAccessStatus();
     });
 
     document.addEventListener('click', event => {
-        if (!apiURLInput.contains(event.target) && !apiURLDrop.contains(event.target)) apiURLDrop.style.display = 'none';
-        if (!apiKeyInput.contains(event.target) && !apiKeyDrop.contains(event.target)) apiKeyDrop.style.display = 'none';
+        const target = event.target instanceof Node ? event.target : null;
+        if (!target) return;
+        if (!apiURLInput.contains(target) && !apiURLDrop.contains(target)) apiURLDrop.style.display = 'none';
+        if (!apiKeyInput.contains(target) && !apiKeyDrop.contains(target)) apiKeyDrop.style.display = 'none';
     });
-});
 
-const debounce = (fn, wait) => {
-    let timer;
-    return (...args) => (clearTimeout(timer), timer = setTimeout(() => fn(...args), wait));
-};
+    window.addEventListener('pagehide', () => void flushSave());
+    window.addEventListener('beforeunload', () => void flushSave());
+    document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'hidden') void flushSave();
+    });
+
+    void init();
+});

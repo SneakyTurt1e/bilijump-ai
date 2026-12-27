@@ -1,0 +1,24 @@
+{
+  "name": "bilibili-ai-skip-chrome",
+  "version": "2.3.33",
+  "private": true,
+  "license": "MIT",
+  "description": "Chrome-only Bilibili AI Skip extension with local caches and user-supplied API keys.",
+  "engines": {
+    "node": ">=20.9"
+  },
+  "scripts": {
+    "lint": "eslint BilibiliAiSkip scripts tests",
+    "typecheck": "tsc --noEmit -p jsconfig.json",
+    "test": "node tests/ad-utils.test.js && node tests/shared-utils.test.js && node tests/static.test.js && node tests/background-migration.test.js",
+    "build": "node scripts/build.js",
+    "verify": "npm run lint && npm run typecheck && npm test && npm run build"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.39.1",
+    "@types/chrome": "^0.1.27",
+    "eslint": "^9.39.1",
+    "globals": "^16.5.0",
+    "typescript": "5.9.3"
+  }
+}
